@@ -611,3 +611,19 @@ nav button { flex: 1 0 auto; min-width: 54px; }
 .qmBtns button { font-size: .65rem; }
 #qmCancel { background: rgba(255,255,255,.15); color: var(--text); }
 .qzPic[hidden] { display: none; }
+
+/* ===== ИИ «Мастер» ===== */
+#aiChat {
+  height: 44vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; background: var(--card); border-radius: 16px; margin-bottom: 10px;
+}
+.aiMsg { max-width: 85%; padding: 10px 13px; border-radius: 16px; white-space: pre-wrap; line-height: 1.35; word-wrap: break-word; }
+.aiMe { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
+.aiBot { align-self: flex-start; background: var(--bg2); color: var(--text); border-bottom-left-radius: 4px; }
+.aiWait { opacity: .7; font-style: italic; }
+.aiErr { outline: 2px dashed var(--accent); }
+#aiForm { display: flex; gap: 8px; }
+#aiInput { flex: 1; min-width: 0; font: inherit; padding: 12px; border-radius: 12px; border: 0; background: var(--card); color: var(--text); }
+#aiMic.aiListen { animation: aiPulse 1s infinite; }
+@keyframes aiPulse { 50% { transform: scale(1.15); } }
+.aiTools { margin-top: 8px; }

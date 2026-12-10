@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Мастерская</title>
-  <meta name="app-version" content="61">
+  <meta name="app-version" content="62">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=61">
+  <link rel="stylesheet" href="style.css?v=62">
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
   </script>
@@ -385,6 +385,21 @@
       </div>
     </section>
 
+    <!-- Экран: ИИ (чат с Claude через сервер masterskaya-ai) -->
+    <section id="ai" class="screen">
+      <h2>🤖 Спроси ИИ</h2>
+      <div id="aiChat"></div>
+      <form id="aiForm">
+        <button type="button" id="aiMic" title="Сказать голосом">🎤</button>
+        <input id="aiInput" placeholder="Спроси что угодно…" autocomplete="off" maxlength="1000">
+        <button id="aiSend">➤</button>
+      </form>
+      <div class="row aiTools">
+        <button type="button" id="aiVoice">🔊 Читать ответы</button>
+        <button type="button" id="aiClear">🧹 Новый разговор</button>
+      </div>
+    </section>
+
     <!-- Экран: Идеи -->
     <section id="ideas" class="screen">
       <h2>Мои идеи</h2>
@@ -463,12 +478,13 @@
     <button data-screen="sounds">🔊<span>Звуки</span></button>
     <button data-screen="cups">🥤<span>Стаканы</span></button>
     <button data-screen="quiz">🌍<span>Страны</span></button>
+    <button data-screen="ai">🤖<span>ИИ</span></button>
     <button data-screen="ideas">💡<span>Идеи</span></button>
     <button data-screen="draw">🎨<span>Рисовать</span></button>
     <button data-screen="lab">🧪<span>Лаба</span></button>
   </nav>
 
-  <script src="app.js?v=61"></script>
+  <script src="app.js?v=62"></script>
   <script>
     // Страховка: если основной код не запустился (в нём ошибка), каждые 30 секунд проверяем,
     // не выложена ли исправленная версия, и перезагружаемся на неё. Работает отдельно от app.js.
@@ -480,6 +496,6 @@
       }).catch(function () {});
     }, 30000);
   </script>
-  <script type="module" src="studio.js?v=61"></script>
+  <script type="module" src="studio.js?v=62"></script>
 </body>
 </html>

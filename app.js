@@ -1,4 +1,4 @@
-/* build 61 */
+/* build 62 */
 // ===== Тема приложения: свои цвета и эмодзи (настраивается во вкладке «Лаба») =====
 // Тема — это набор цветов + эмодзи в заголовке + узор из эмодзи на фоне.
 // Чтобы добавить готовую тему — допиши её в THEME_PRESETS.
@@ -1862,6 +1862,98 @@ qzEl('qmSave').onclick = () => {
 };
 qzEl('qzMine').onclick = () => { qzEl('qzEditor').hidden = !qzEl('qzEditor').hidden; qmDraw(); };
 
+// ===== ИИ «Мастер»: чат с Claude через свой сервер (ключ — только на сервере) =====
+const AI_URL = 'https://masterskaya-ai.twohearts.workers.dev/chat';
+const AI_KEEP = 40;                         // сколько сообщений помнит телефон
+const aiChatEl = document.getElementById('aiChat');
+const aiInput = document.getElementById('aiInput');
+let aiMsgs = JSON.parse(localStorage.getItem('aiChat') || '[]');
+let aiVoiceOn = localStorage.getItem('aiVoice') !== '0';
+let aiBusy = false;
+
+function aiSave() { aiMsgs = aiMsgs.slice(-AI_KEEP); localStorage.setItem('aiChat', JSON.stringify(aiMsgs)); }
+function aiBubble(role, text, extra) {
+  const d = document.createElement('div');
+  d.className = 'aiMsg ' + (role === 'user' ? 'aiMe' : 'aiBot') + (extra ? ' ' + extra : '');
+  d.textContent = text;
+  aiChatEl.appendChild(d);
+  aiChatEl.scrollTop = aiChatEl.scrollHeight;
+  return d;
+}
+function aiRender() {
+  aiChatEl.innerHTML = '';
+  if (!aiMsgs.length) aiBubble('assistant', 'Привет! Я Мастер 🤖 Спроси меня о чём угодно: про космос, животных, уроки или попроси придумать игру.', 'aiHint');
+  aiMsgs.forEach(m => aiBubble(m.role, m.content));
+}
+function aiVoiceBtn() { document.getElementById('aiVoice').textContent = aiVoiceOn ? '🔊 Читать ответы' : '🔇 Не читать'; }
+
+const AI_ERRORS = {
+  no_key: 'ИИ ещё не подключён — нужен ключ. Попроси папу.',
+  bad_key: 'Ключ ИИ не подходит. Попроси папу проверить.',
+  too_fast: 'Слишком много вопросов подряд. Подожди минутку ⏳',
+  busy: 'ИИ сейчас занят. Попробуй через минутку.',
+};
+async function aiAsk(text) {
+  if (aiBusy || !text) return;
+  aiBusy = true;
+  if (aiMsgs.length === 0) aiChatEl.innerHTML = '';
+  aiMsgs.push({ role: 'user', content: text }); aiSave();
+  aiBubble('user', text);
+  const wait = aiBubble('assistant', 'Думаю…', 'aiWait');
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    const r = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: aiMsgs.slice(-20) }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.text) throw new Error(d.error || 'api');
+    wait.remove();
+    aiMsgs.push({ role: 'assistant', content: d.text }); aiSave();
+    aiBubble('assistant', d.text);
+    if (aiVoiceOn) say(d.text);
+  } catch (e) {
+    wait.remove();
+    aiMsgs.pop(); aiSave();                    // вопрос без ответа не храним — можно спросить ещё раз
+    aiInput.value = text;
+    const msg = e.message === 'offline' || e instanceof TypeError ? 'Нет интернета 📡 Для ИИ нужен интернет.' : (AI_ERRORS[e.message] || 'Что-то сломалось. Попробуй ещё раз.');
+    aiBubble('assistant', msg, 'aiErr');
+  }
+  aiBusy = false;
+}
+document.getElementById('aiForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = aiInput.value.trim(); aiInput.value = '';
+  aiAsk(t);
+});
+document.getElementById('aiVoice').onclick = () => {
+  aiVoiceOn = !aiVoiceOn; localStorage.setItem('aiVoice', aiVoiceOn ? '1' : '0');
+  if (!aiVoiceOn && 'speechSynthesis' in window) speechSynthesis.cancel();
+  aiVoiceBtn();
+};
+document.getElementById('aiClear').onclick = () => {
+  if (!aiMsgs.length || confirm('Начать новый разговор? Старый удалится.')) { aiMsgs = []; aiSave(); aiRender(); }
+};
+// Голосовой ввод (если телефон умеет распознавать речь)
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = document.getElementById('aiMic');
+  if (!SR) { mic.hidden = true; return; }
+  let rec = null;
+  mic.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'ru-RU'; rec.interimResults = true;
+    mic.classList.add('aiListen');
+    rec.onresult = ev => { aiInput.value = Array.from(ev.results).map(x => x[0].transcript).join(''); };
+    rec.onend = () => {
+      mic.classList.remove('aiListen'); rec = null;
+      const t = aiInput.value.trim();
+      if (t) { aiInput.value = ''; aiAsk(t); }
+    };
+    rec.onerror = () => {};
+    rec.start();
+  };
+})();
+aiVoiceBtn(); aiRender();
+
 // ===== Идеи (сохраняются в памяти телефона) =====
 const ideaList = document.getElementById('ideaList');
 let ideas = JSON.parse(localStorage.getItem('ideas') || '[]');
@@ -2013,7 +2105,7 @@ function generatedStep(t, step) {
   return { mel, bass };
 }
 
-const MUSIC_FOR = { dots: 'play', shapes: 'play', puzzles: 'calm', ideas: 'calm', draw: 'calm', lab: 'calm', colors: 'endless', moroz: null, studio: 'calm', products: 'calm', numbers: 'calm', sounds: null, cups: 'play', quiz: 'calm' };
+const MUSIC_FOR = { dots: 'play', shapes: 'play', puzzles: 'calm', ideas: 'calm', ai: null, draw: 'calm', lab: 'calm', colors: 'endless', moroz: null, studio: 'calm', products: 'calm', numbers: 'calm', sounds: null, cups: 'play', quiz: 'calm' };
 const MUSIC_VOLUME = 0.1;
 
 let musicOn = localStorage.getItem('musicOn') !== '0';

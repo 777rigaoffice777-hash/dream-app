@@ -1,0 +1,12 @@
+{
+  // Сервер вкладки «ИИ» (Cloudflare Worker). Выкладка: cd ai-worker && npx wrangler deploy
+  // Ключ Anthropic: npx wrangler secret put ANTHROPIC_API_KEY  (вставить ключ, Enter)
+  "name": "masterskaya-ai",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-18",
+  "compatibility_flags": ["nodejs_compat"],
+  // Не больше 15 вопросов в минуту с одного адреса
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 15, "period": 60 } }
+  ]
+}
