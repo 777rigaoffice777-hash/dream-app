@@ -627,3 +627,9 @@ nav button { flex: 1 0 auto; min-width: 54px; }
 #aiMic.aiListen { animation: aiPulse 1s infinite; }
 @keyframes aiPulse { 50% { transform: scale(1.15); } }
 .aiTools { margin-top: 8px; }
+.aiVideo { display: block; width: 100%; max-height: 50vh; margin-top: 8px; border-radius: 12px; background: #000; }
+.aiSave { display: inline-block; margin-top: 6px; color: var(--text); font-weight: bold; }
+#aiVideoMode.sel { outline: 3px solid var(--text); }
+.aiTools { flex-wrap: wrap; }
+.aiTools { display: flex; gap: 6px; flex-wrap: nowrap; }
+.aiTools button { flex: 1; padding: 8px 6px; font-size: .8em; }

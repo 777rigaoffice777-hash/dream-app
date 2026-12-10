@@ -2,6 +2,8 @@
 // Телефон присылает сюда переписку, сервер спрашивает Claude и возвращает ответ.
 // Ключ Anthropic хранится только здесь (секрет ANTHROPIC_API_KEY), в телефон он не попадает.
 import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 
 // С каких сайтов можно обращаться к серверу
 const ALLOWED_ORIGINS = [
@@ -12,6 +14,109 @@ const ALLOWED_ORIGINS = [
 
 const MAX_MESSAGES = 20;     // сколько последних сообщений переписки отправляем
 const MAX_CHARS = 1000;      // самое длинное сообщение от Вани
+
+// ----- Видео (Google Gemini Omni) -----
+const VIDEOS_PER_DAY = 5;                    // сколько видео в день можно сделать (защита от больших трат)
+const VIDEO_MODEL = "gemini-omni-1.2-flash";
+const VIDEO_FORMAT = { type: "video", duration: "8s", aspect_ratio: "9:16", resolution: "720p" };
+// 720p ≈ $0.07 за секунду → 8 секунд ≈ $0.56 (≈ €0.51). Дешевле: resolution "360p" ≈ €0.17 за ролик.
+
+const VideoPlan = z.object({
+  ok: z.boolean(),
+  title: z.string(),
+  prompt: z.string(),
+  reason: z.string(),
+});
+const VIDEO_SYSTEM = `Ваня, ребёнок школьного возраста, описывает идею короткого видео (8 секунд, вертикальное).
+Реши, подходит ли идея для ребёнка, и подготовь описание для генератора видео.
+
+Если подходит: ok = true;
+- title — короткое название по-русски (2–5 слов);
+- prompt — подробное описание сцены на английском: что в кадре, действие, движение камеры, свет, стиль.
+  Стиль по умолчанию — яркий, добрый, мультяшный 3D, если Ваня не просит другой.
+  Без реальных людей и знаменитостей, без логотипов и брендов, без насилия, крови и страшного.
+  Если Ваня просит себя или знакомых — замени на мультяшного персонажа.
+- reason — пустая строка.
+
+Если не подходит (взрослое, опасное, страшное, насилие, реальные люди): ok = false,
+reason — мягкое объяснение по-русски для ребёнка и идея, что можно снять вместо этого; title и prompt — пустые строки.`;
+
+function todayKey() { return "videos-" + new Date().toISOString().slice(0, 10); }
+
+async function makeVideo(request, env, origin) {
+  if (!env.ANTHROPIC_API_KEY) return json({ error: "no_key" }, 503, origin);
+  if (!env.GEMINI_API_KEY) return json({ error: "no_video_key" }, 503, origin);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "bad_request" }, 400, origin); }
+  const idea = typeof body?.idea === "string" ? body.idea.trim().slice(0, MAX_CHARS) : "";
+  if (!idea) return json({ error: "bad_request" }, 400, origin);
+
+  // 1) Claude проверяет идею и пишет описание сцены
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  let plan;
+  try {
+    const response = await client.messages.parse({
+      model: "claude-opus-5-5",
+      max_tokens: 4000,
+      output_config: { effort: "low", format: zodOutputFormat(VideoPlan) },
+      system: VIDEO_SYSTEM,
+      messages: [{ role: "user", content: idea }],
+    });
+    plan = response.stop_reason === "refusal" ? null : response.parsed_output;
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) return json({ error: "bad_key" }, 503, origin);
+    if (error instanceof Anthropic.APIError) return json({ error: "api" }, 502, origin);
+    return json({ error: "network" }, 502, origin);
+  }
+  if (!plan || !plan.ok || !plan.prompt) {
+    return json({ refused: true, text: plan?.reason || "Такое видео я сделать не могу. Придумай другую идею 🙂" }, 200, origin);
+  }
+
+  // 2) Лимит видео в день
+  const key = todayKey();
+  const used = Number((await env.VIDEO_COUNT.get(key)) || 0);
+  if (used >= VIDEOS_PER_DAY) return json({ error: "video_limit", limit: VIDEOS_PER_DAY }, 429, origin);
+  await env.VIDEO_COUNT.put(key, String(used + 1), { expirationTtl: 3 * 86400 });
+  const refund = () => env.VIDEO_COUNT.put(key, String(used), { expirationTtl: 3 * 86400 });
+
+  // 3) Gemini Omni снимает видео
+  let r, data;
+  try {
+    r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: VIDEO_MODEL, input: plan.prompt, response_format: VIDEO_FORMAT }),
+    });
+    data = await r.json().catch(() => null);
+  } catch {
+    await refund();
+    return json({ error: "video_network" }, 502, origin);
+  }
+  if (!r.ok) {
+    await refund();
+    const code = r.status === 401 || r.status === 403 ? "bad_video_key" : r.status === 429 ? "busy" : r.status === 400 ? "video_blocked" : "video_api";
+    console.log("gemini error", r.status, JSON.stringify(data?.error || data)?.slice(0, 500));
+    return json({ error: code }, 502, origin);
+  }
+  const step = (data?.steps || []).find((s) => s.type === "model_output");
+  const video = (step?.content || []).find((c) => c.type === "video" && c.data);
+  if (!video) {
+    await refund();
+    console.log("gemini no video", JSON.stringify(data)?.slice(0, 800));
+    return json({ error: "video_blocked" }, 502, origin);
+  }
+  const bytes = Uint8Array.from(atob(video.data), (ch) => ch.charCodeAt(0));
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": video.mime_type || "video/mp4",
+      "X-Video-Title": encodeURIComponent(plan.title || "Моё видео"),
+      "X-Videos-Left": String(VIDEOS_PER_DAY - used - 1),
+      "Access-Control-Expose-Headers": "X-Video-Title, X-Videos-Left",
+      ...cors(origin),
+    },
+  });
+}
 
 // Каким должен быть ИИ. Меняется только здесь.
 const SYSTEM = `Ты — добрый помощник по имени Мастер в детском приложении «Мастерская».
@@ -66,8 +171,9 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
-    if (url.pathname === "/health") return json({ ok: true, key: !!env.ANTHROPIC_API_KEY }, 200, origin);
-    if (url.pathname !== "/chat" || request.method !== "POST") return json({ error: "not_found" }, 404, origin);
+    if (url.pathname === "/health") return json({ ok: true, key: !!env.ANTHROPIC_API_KEY, videoKey: !!env.GEMINI_API_KEY }, 200, origin);
+    const isVideo = url.pathname === "/video";
+    if ((url.pathname !== "/chat" && !isVideo) || request.method !== "POST") return json({ error: "not_found" }, 404, origin);
     if (!ALLOWED_ORIGINS.includes(origin)) return json({ error: "forbidden" }, 403, origin);
 
     // Не больше 15 вопросов в минуту с одного адреса — защита от чужих
@@ -77,6 +183,7 @@ export default {
       if (!success) return json({ error: "too_fast" }, 429, origin);
     }
 
+    if (isVideo) return makeVideo(request, env, origin);
     if (!env.ANTHROPIC_API_KEY) return json({ error: "no_key" }, 503, origin);
 
     let body;

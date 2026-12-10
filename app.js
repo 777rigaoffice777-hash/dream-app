@@ -1,4 +1,4 @@
-/* build 62 */
+/* build 63 */
 // ===== Тема приложения: свои цвета и эмодзи (настраивается во вкладке «Лаба») =====
 // Тема — это набор цветов + эмодзи в заголовке + узор из эмодзи на фоне.
 // Чтобы добавить готовую тему — допиши её в THEME_PRESETS.
@@ -1883,7 +1883,7 @@ function aiBubble(role, text, extra) {
 function aiRender() {
   aiChatEl.innerHTML = '';
   if (!aiMsgs.length) aiBubble('assistant', 'Привет! Я Мастер 🤖 Спроси меня о чём угодно: про космос, животных, уроки или попроси придумать игру.', 'aiHint');
-  aiMsgs.forEach(m => aiBubble(m.role, m.content));
+  aiMsgs.forEach(m => { const b = aiBubble(m.role, m.content); if (m.video) aiAttachVideo(b, m.video, m.content); });
 }
 function aiVoiceBtn() { document.getElementById('aiVoice').textContent = aiVoiceOn ? '🔊 Читать ответы' : '🔇 Не читать'; }
 
@@ -1892,6 +1892,12 @@ const AI_ERRORS = {
   bad_key: 'Ключ ИИ не подходит. Попроси папу проверить.',
   too_fast: 'Слишком много вопросов подряд. Подожди минутку ⏳',
   busy: 'ИИ сейчас занят. Попробуй через минутку.',
+  no_video_key: 'Видео ещё не подключено — нужен ключ Google. Попроси папу.',
+  bad_video_key: 'Ключ для видео не подходит. Попроси папу проверить.',
+  video_limit: 'На сегодня видео закончились 🎬 Завтра можно снова!',
+  video_blocked: 'Такое видео не получилось. Попробуй описать по-другому.',
+  video_api: 'Видео не получилось. Попробуй ещё раз позже.',
+  video_network: 'Видео не получилось. Попробуй ещё раз позже.',
 };
 async function aiAsk(text) {
   if (aiBusy || !text) return;
@@ -1922,7 +1928,7 @@ async function aiAsk(text) {
 document.getElementById('aiForm').addEventListener('submit', e => {
   e.preventDefault();
   const t = aiInput.value.trim(); aiInput.value = '';
-  aiAsk(t);
+  if (aiVideoOn) aiMakeVideo(t); else aiAsk(t);
 });
 document.getElementById('aiVoice').onclick = () => {
   aiVoiceOn = !aiVoiceOn; localStorage.setItem('aiVoice', aiVoiceOn ? '1' : '0');
@@ -1930,7 +1936,7 @@ document.getElementById('aiVoice').onclick = () => {
   aiVoiceBtn();
 };
 document.getElementById('aiClear').onclick = () => {
-  if (!aiMsgs.length || confirm('Начать новый разговор? Старый удалится.')) { aiMsgs = []; aiSave(); aiRender(); }
+  if (!aiMsgs.length || confirm('Начать новый разговор? Старый удалится.')) { aiMsgs = []; aiSave(); aiVidClear(); aiRender(); }
 };
 // Голосовой ввод (если телефон умеет распознавать речь)
 (() => {
@@ -1946,12 +1952,102 @@ document.getElementById('aiClear').onclick = () => {
     rec.onend = () => {
       mic.classList.remove('aiListen'); rec = null;
       const t = aiInput.value.trim();
-      if (t) { aiInput.value = ''; aiAsk(t); }
+      if (t) { aiInput.value = ''; if (aiVideoOn) aiMakeVideo(t); else aiAsk(t); }
     };
     rec.onerror = () => {};
     rec.start();
   };
 })();
+// ----- Видео: ИИ снимает ролик (сервер /video → Google Gemini Omni), ролики хранятся в телефоне (IndexedDB) -----
+const AI_VIDEO_URL = AI_URL.replace(/\/chat$/, '/video');
+const AI_VIDEO_KEEP = 10;                    // сколько последних роликов хранит телефон
+let aiVideoOn = false;
+function aiDb() {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open('masterskaya-ai', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('videos');
+    r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
+  });
+}
+async function aiVidTx(mode, fn) {
+  const db = await aiDb();
+  return new Promise((ok, fail) => {
+    const tx = db.transaction('videos', mode); const st = tx.objectStore('videos');
+    const req = fn(st); tx.oncomplete = () => ok(req && req.result); tx.onerror = () => fail(tx.error);
+  });
+}
+const aiVidPut = (id, blob) => aiVidTx('readwrite', st => st.put(blob, id));
+const aiVidGet = id => aiVidTx('readonly', st => st.get(id));
+const aiVidClear = () => aiVidTx('readwrite', st => st.clear()).catch(() => {});
+async function aiVidPrune() {
+  const keep = new Set(aiMsgs.filter(m => m.video).slice(-AI_VIDEO_KEEP).map(m => m.video));
+  const keys = await aiVidTx('readonly', st => st.getAllKeys());
+  for (const k of keys || []) if (!keep.has(k)) await aiVidTx('readwrite', st => st.delete(k));
+}
+async function aiAttachVideo(bubble, id, title) {
+  const blob = await aiVidGet(id).catch(() => null);
+  if (!blob) { bubble.appendChild(document.createElement('br')); bubble.append('(видео удалено)'); return; }
+  const url = URL.createObjectURL(blob);
+  const v = document.createElement('video');
+  v.src = url; v.controls = true; v.playsInline = true; v.loop = true; v.className = 'aiVideo';
+  const save = document.createElement('a');
+  save.href = url; save.download = (title || 'видео').replace(/^🎬\s*/, '').replace(/[\\/:*?"<>|]/g, '') + '.mp4';
+  save.textContent = '💾 Сохранить'; save.className = 'aiSave';
+  bubble.append(v, save);
+  aiChatEl.scrollTop = aiChatEl.scrollHeight;
+}
+async function aiMakeVideo(idea) {
+  if (aiBusy || !idea) return;
+  aiBusy = true;
+  if (aiMsgs.length === 0) aiChatEl.innerHTML = '';
+  aiMsgs.push({ role: 'user', content: '🎬 ' + idea }); aiSave();
+  aiBubble('user', '🎬 ' + idea);
+  const wait = aiBubble('assistant', 'Снимаю видео… это займёт 1–3 минуты 🎥', 'aiWait');
+  const t0 = Date.now();
+  const tick = setInterval(() => { wait.textContent = 'Снимаю видео… прошло ' + Math.round((Date.now() - t0) / 1000) + ' с 🎥'; }, 1000);
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    const r = await fetch(AI_VIDEO_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idea }) });
+    const type = r.headers.get('Content-Type') || '';
+    if (r.ok && type.startsWith('video/')) {
+      const blob = await r.blob();
+      const title = '🎬 ' + decodeURIComponent(r.headers.get('X-Video-Title') || 'Моё видео');
+      const left = r.headers.get('X-Videos-Left');
+      const id = 'v' + Date.now();
+      await aiVidPut(id, blob);
+      wait.remove();
+      aiMsgs.push({ role: 'assistant', content: title, video: id }); aiSave();
+      const b = aiBubble('assistant', title);
+      await aiAttachVideo(b, id, title);
+      if (left !== null) showToast('Видео на сегодня осталось: ' + left);
+      aiVidPrune().catch(() => {});
+    } else {
+      const d = await r.json().catch(() => ({}));
+      if (d.refused && d.text) {                 // ИИ мягко отказался — это ответ, а не ошибка
+        wait.remove();
+        aiMsgs.push({ role: 'assistant', content: d.text }); aiSave();
+        aiBubble('assistant', d.text);
+        if (aiVoiceOn) say(d.text);
+      } else throw new Error(d.error || 'video_api');
+    }
+  } catch (e) {
+    wait.remove();
+    aiMsgs.pop(); aiSave();
+    aiInput.value = idea;
+    const msg = e.message === 'offline' || e instanceof TypeError ? 'Нет интернета 📡 Для видео нужен интернет.' : (AI_ERRORS[e.message] || 'Видео не получилось. Попробуй ещё раз.');
+    aiBubble('assistant', msg, 'aiErr');
+  }
+  clearInterval(tick);
+  aiBusy = false;
+}
+document.getElementById('aiVideoMode').onclick = () => {
+  aiVideoOn = !aiVideoOn;
+  document.getElementById('aiVideoMode').classList.toggle('sel', aiVideoOn);
+  document.getElementById('aiVideoMode').textContent = aiVideoOn ? '🎬 Видео: вкл' : '🎬 Видео';
+  aiInput.placeholder = aiVideoOn ? 'Опиши видео: что в нём происходит?' : 'Спроси что угодно…';
+  if (aiVideoOn) showToast('Опиши, какое видео снять — ИИ снимет ролик на 8 секунд');
+};
+
 aiVoiceBtn(); aiRender();
 
 // ===== Идеи (сохраняются в памяти телефона) =====
