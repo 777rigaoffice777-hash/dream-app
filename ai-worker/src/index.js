@@ -16,9 +16,10 @@ const MAX_MESSAGES = 20;     // сколько последних сообщен
 const MAX_CHARS = 1000;      // самое длинное сообщение от Вани
 
 // ----- Видео (Google Gemini Omni) -----
-const VIDEOS_PER_DAY = 5;                    // сколько видео в день можно сделать (защита от больших трат)
 const VIDEO_MODEL = "gemini-omni-1.2-flash";
 const VIDEO_FORMAT = { type: "video", duration: "8s", aspect_ratio: "9:16", resolution: "720p" };
+// Панорама 360°: широкий кадр, который приложение натягивает на шар
+const VIDEO_FORMAT_360 = { type: "video", duration: "8s", aspect_ratio: "16:9", resolution: "720p" };
 // 720p ≈ $0.07 за секунду → 8 секунд ≈ $0.56 (≈ €0.51). Дешевле: resolution "360p" ≈ €0.17 за ролик.
 
 const VideoPlan = z.object({
@@ -38,6 +39,11 @@ const VIDEO_SYSTEM = `Ваня, ребёнок школьного возраст
   Если Ваня просит себя или знакомых — замени на мультяшного персонажа.
 - reason — пустая строка.
 
+Если в запросе сказано «ПАНОРАМА 360°» — prompt должен описывать панорамное 360-градусное видео: начни со слов
+"Seamless 360-degree equirectangular panoramic video, stationary camera at the center of the scene," опиши всё окружение
+вокруг камеры (впереди, по бокам, сзади, небо и земля), левый и правый края кадра должны бесшовно совпадать,
+камера не двигается, движение — только у предметов и героев вокруг.
+
 Если не подходит (взрослое, опасное, страшное, насилие, реальные люди): ok = false,
 reason — мягкое объяснение по-русски для ребёнка и идея, что можно снять вместо этого; title и prompt — пустые строки.`;
 
@@ -49,6 +55,7 @@ async function makeVideo(request, env, origin) {
   let body;
   try { body = await request.json(); } catch { return json({ error: "bad_request" }, 400, origin); }
   const idea = typeof body?.idea === "string" ? body.idea.trim().slice(0, MAX_CHARS) : "";
+  const is360 = body?.kind === "360";
   if (!idea) return json({ error: "bad_request" }, 400, origin);
 
   // 1) Claude проверяет идею и пишет описание сцены
@@ -60,7 +67,7 @@ async function makeVideo(request, env, origin) {
       max_tokens: 4000,
       output_config: { effort: "low", format: zodOutputFormat(VideoPlan) },
       system: VIDEO_SYSTEM,
-      messages: [{ role: "user", content: idea }],
+      messages: [{ role: "user", content: (is360 ? "ПАНОРАМА 360°. " : "") + idea }],
     });
     plan = response.stop_reason === "refusal" ? null : response.parsed_output;
   } catch (error) {
@@ -72,12 +79,11 @@ async function makeVideo(request, env, origin) {
     return json({ refused: true, text: plan?.reason || "Такое видео я сделать не могу. Придумай другую идею 🙂" }, 200, origin);
   }
 
-  // 2) Лимит видео в день
+  // 2) Считаем видео за день (только для отчёта, лимита нет)
   const key = todayKey();
   const used = Number((await env.VIDEO_COUNT.get(key)) || 0);
-  if (used >= VIDEOS_PER_DAY) return json({ error: "video_limit", limit: VIDEOS_PER_DAY }, 429, origin);
-  await env.VIDEO_COUNT.put(key, String(used + 1), { expirationTtl: 3 * 86400 });
-  const refund = () => env.VIDEO_COUNT.put(key, String(used), { expirationTtl: 3 * 86400 });
+  await env.VIDEO_COUNT.put(key, String(used + 1), { expirationTtl: 40 * 86400 });
+  const refund = () => env.VIDEO_COUNT.put(key, String(used), { expirationTtl: 40 * 86400 });
 
   // 3) Gemini Omni снимает видео
   let r, data;
@@ -85,7 +91,7 @@ async function makeVideo(request, env, origin) {
     r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
       headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: VIDEO_MODEL, input: plan.prompt, response_format: VIDEO_FORMAT }),
+      body: JSON.stringify({ model: VIDEO_MODEL, input: plan.prompt, response_format: is360 ? VIDEO_FORMAT_360 : VIDEO_FORMAT }),
     });
     data = await r.json().catch(() => null);
   } catch {
@@ -111,8 +117,8 @@ async function makeVideo(request, env, origin) {
     headers: {
       "Content-Type": video.mime_type || "video/mp4",
       "X-Video-Title": encodeURIComponent(plan.title || "Моё видео"),
-      "X-Videos-Left": String(VIDEOS_PER_DAY - used - 1),
-      "Access-Control-Expose-Headers": "X-Video-Title, X-Videos-Left",
+      "X-Video-Kind": is360 ? "360" : "flat",
+      "Access-Control-Expose-Headers": "X-Video-Title, X-Video-Kind",
       ...cors(origin),
     },
   });

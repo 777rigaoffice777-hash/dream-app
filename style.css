@@ -633,3 +633,8 @@ nav button { flex: 1 0 auto; min-width: 54px; }
 .aiTools { flex-wrap: wrap; }
 .aiTools { display: flex; gap: 6px; flex-wrap: nowrap; }
 .aiTools button { flex: 1; padding: 8px 6px; font-size: .8em; }
+.ai360 { margin-top: 8px; }
+.ai360 canvas { display: block; width: 100%; border-radius: 12px; background: #000; }
+.ai360Btns { display: flex; gap: 6px; margin-top: 6px; }
+.ai360Btns button { flex: 1; padding: 6px; font-size: .8em; }
+.ai360Btns button.sel { outline: 3px solid var(--text); }

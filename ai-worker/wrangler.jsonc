@@ -9,7 +9,7 @@
   "ratelimits": [
     { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 15, "period": 60 } }
   ],
-  // Счётчик видео за день (лимит — VIDEOS_PER_DAY в src/index.js)
+  // Счётчик видео за день (только учёт, лимита нет)
   "kv_namespaces": [
     { "binding": "VIDEO_COUNT", "id": "29438d463e854a8ab9bb10a9731d4f1f" }
   ]
